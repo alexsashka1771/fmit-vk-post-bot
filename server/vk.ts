@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { composePost } from '../shared/contracts.ts';
 import type { Draft } from '../shared/contracts.ts';
 import { AppError, safeMessage } from './errors.ts';
-import { renderCover } from './cover.ts';
+import { renderDraftCover } from './cover.ts';
 
 type VkOptions = { groupToken: string; publishToken: string; groupId: number; version: string };
 type Params = Record<string, string | number | boolean>;
@@ -75,7 +75,7 @@ export class VkClient {
   }
 
   async messageCover(peerId: number, draft: Draft) {
-    const image = await renderCover({ ...draft, category: draft.brief.category });
+    const image = await renderDraftCover(draft);
     const server = await this.call<{ upload_url: string }>('photos.getMessagesUploadServer', { peer_id: peerId });
     const upload = await this.upload(server.upload_url, image);
     const saved = await this.call<Photo[]>('photos.saveMessagesPhoto', { ...upload });
@@ -86,7 +86,7 @@ export class VkClient {
     if (!this.options.publishToken) throw new AppError('Для публикации подключите VK_PUBLISH_TOKEN с правами wall и photos.', 503, 'publishing_not_configured');
     let attachment: string;
     try {
-      const image = await renderCover({ ...draft, category: draft.brief.category });
+      const image = await renderDraftCover(draft);
       const server = await this.call<{ upload_url: string }>('photos.getWallUploadServer', { group_id: this.options.groupId }, true);
       const upload = await this.upload(server.upload_url, image);
       const saved = await this.call<Photo[]>('photos.saveWallPhoto', { group_id: this.options.groupId, ...upload }, true);

@@ -54,6 +54,39 @@ test('password sessions protect drafts without exposing secrets', async () => {
   } finally { await f.close(); }
 });
 
+test('additional cover templates accept and render a multiline event brief', async () => {
+  const f = await fixture();
+  const headers = { 'Content-Type': 'application/json' };
+  const coverSubtitle = [
+    '4 декабря, 15:00. Аудитория 301.',
+    'На встрече разберём графы и поиск кратчайшего пути, а затем решим задачу в небольших группах.',
+    'Возьмите ноутбук и конспект. Материалы для практики будут доступны после встречи.',
+  ].join('\n');
+  try {
+    const images: Buffer[] = [];
+    for (const coverStyle of ['impact', 'poster', 'details']) {
+      const created = await fetch(`${f.url}/api/drafts`, {
+        method: 'POST', headers, body: JSON.stringify({ topic: 'Встреча кружка алгоритмов', coverStyle }),
+      });
+      assert.equal(created.status, 201, coverStyle);
+      const draft = await created.json() as { id: string; coverStyle: string };
+      assert.equal(draft.coverStyle, coverStyle);
+      const changed = await fetch(`${f.url}/api/drafts/${draft.id}`, {
+        method: 'PATCH', headers, body: JSON.stringify({ coverSubtitle }),
+      });
+      assert.equal(changed.status, 200);
+      assert.equal((await changed.json() as { coverSubtitle: string }).coverSubtitle, coverSubtitle);
+      const image = await fetch(`${f.url}/api/drafts/${draft.id}/cover.png`);
+      assert.equal(image.headers.get('content-type'), 'image/png');
+      const png = Buffer.from(await image.arrayBuffer());
+      assert.equal(png.readUInt32BE(16), 1600);
+      assert.equal(png.readUInt32BE(20), 1000);
+      images.push(png);
+    }
+    assert.equal(new Set(images.map(image => image.toString('base64'))).size, 3);
+  } finally { await f.close(); }
+});
+
 test('cross-origin writes and invalid brief inputs are rejected', async () => {
   const f = await fixture();
   try {

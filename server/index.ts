@@ -7,14 +7,16 @@ import { createGenerator } from './generator.ts';
 import { BotEngine, runBot } from './bot.ts';
 import type { BotState } from './bot.ts';
 import { VkClient } from './vk.ts';
+import { browserPublishTransport } from './vk-browser.ts';
 import { Publisher } from './publisher.ts';
 
 const config = loadConfig();
 mkdirSync(config.dataDir, { recursive: true });
 const store = new DraftStore(join(config.dataDir, 'studio.sqlite'));
-const generator = createGenerator({ mode: config.generationMode, apiKey: config.apiKey, baseUrl: config.baseUrl, model: config.model });
+const generator = createGenerator({ mode: config.generationMode, apiKey: config.apiKey, baseUrl: config.baseUrl, model: config.model, timeoutMs: config.aiTimeoutMs });
 const vk = new VkClient({ groupToken: config.groupToken, publishToken: config.publishToken, groupId: config.groupId, version: config.vkVersion });
-const publisher = config.publishToken ? new Publisher(store, vk) : undefined;
+const transport = config.browserPublish ? browserPublishTransport(config.dataDir) : config.publishToken ? vk : undefined;
+const publisher = transport ? new Publisher(store, transport) : undefined;
 const botState: BotState = { state: 'disabled' };
 const app = createApp({ config, store, generator, publisher, botState });
 const controller = new AbortController();

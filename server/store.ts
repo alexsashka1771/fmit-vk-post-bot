@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { draftPatchSchema, normalizeHashtags } from '../shared/contracts.ts';
+import { COVER_LAYOUT_VERSION, draftPatchSchema, normalizeHashtags } from '../shared/contracts.ts';
 import type { Brief, Draft, DraftPatch, GeneratedPost } from '../shared/contracts.ts';
 import { AppError } from './errors.ts';
 
@@ -18,11 +18,17 @@ export class DraftStore {
       CREATE TABLE IF NOT EXISTS confirmations (draft_id TEXT PRIMARY KEY, hash TEXT NOT NULL, revision INTEGER NOT NULL, expires_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS bot_sessions (user_id TEXT PRIMARY KEY, content TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS bot_events (event_id TEXT PRIMARY KEY, created_at INTEGER NOT NULL);`);
+    this.db.prepare(`
+      UPDATE drafts
+      SET content = json_set(content, '$.coverLayoutVersion', ?, '$.revision', json_extract(content, '$.revision') + 1)
+      WHERE json_extract(content, '$.status') = 'draft'
+        AND COALESCE(json_extract(content, '$.coverLayoutVersion'), 1) < ?
+    `).run(COVER_LAYOUT_VERSION, COVER_LAYOUT_VERSION);
   }
 
   create(brief: Brief, post: GeneratedPost) {
     const now = new Date().toISOString();
-    const draft: Draft = { ...post, id: randomUUID(), brief, coverStyle: brief.coverStyle, status: 'draft', revision: 1, createdAt: now, updatedAt: now };
+    const draft: Draft = { ...post, id: randomUUID(), brief, coverStyle: brief.coverStyle, coverLayoutVersion: COVER_LAYOUT_VERSION, status: 'draft', revision: 1, createdAt: now, updatedAt: now };
     this.db.prepare('INSERT INTO drafts (id, content, created_at) VALUES (?, ?, ?)').run(draft.id, JSON.stringify(draft), now);
     return draft;
   }
@@ -47,6 +53,7 @@ export class DraftStore {
     if (draft.status !== 'draft') throw new AppError(draft.status === 'published' ? 'Этот пост уже опубликован. Создайте новый вариант.' : draft.status === 'uncertain' ? 'Результат публикации не подтверждён. Исходный текст сохранён для проверки и повтора.' : 'Пост сейчас публикуется.', 409, 'draft_locked');
     const data = draftPatchSchema.parse(patch);
     const updated: Draft = { ...draft, ...data, hashtags: data.hashtags ? normalizeHashtags(data.hashtags) : draft.hashtags, revision: draft.revision + 1, updatedAt: new Date().toISOString() };
+    if (data.coverStyle !== undefined || data.coverTitle !== undefined || data.coverSubtitle !== undefined) updated.coverLayoutVersion = COVER_LAYOUT_VERSION;
     this.save(updated);
     return updated;
   }

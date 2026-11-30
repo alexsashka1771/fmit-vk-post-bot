@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import sharp from 'sharp';
-import { renderCover } from '../server/cover.ts';
+import { coverStyles } from '../shared/contracts.ts';
+import { renderCover, renderDraftCover } from '../server/cover.ts';
 import { VkClient } from '../server/vk.ts';
 import { BotEngine, runBot } from '../server/bot.ts';
 import { DraftStore } from '../server/store.ts';
 import { createGenerator } from '../server/generator.ts';
 
 test('all cover styles render Cyrillic copy as a 1600 by 1000 PNG', async () => {
-  for (const style of ['brand', 'dark', 'paper'] as const) {
+  for (const style of Object.keys(coverStyles) as (keyof typeof coverStyles)[]) {
     const image = await renderCover({ coverTitle: 'Математика. Технологии. Будущее.', coverSubtitle: 'ФМиИТ СФ УУНиТ', category: 'science', coverStyle: style });
     const metadata = await sharp(image).metadata();
     assert.equal(metadata.width, 1600);
@@ -18,9 +19,66 @@ test('all cover styles render Cyrillic copy as a 1600 by 1000 PNG', async () => 
   }
 });
 
+test('current covers avoid green and dark blue across all six templates', async () => {
+  for (const coverStyle of Object.keys(coverStyles) as (keyof typeof coverStyles)[]) {
+    const image = await renderCover({ coverTitle: 'Практикум по графам', coverSubtitle: '4 декабря в 15:00', category: 'event', coverStyle });
+    const pixels = await sharp(image).resize(400, 250).removeAlpha().raw().toBuffer();
+    for (let i = 0; i < pixels.length; i += 3) {
+      const [red, green, blue] = pixels.subarray(i, i + 3);
+      const greenTint = green > red + 14 && green > blue + 8 || green > blue + 24 && green > red + 3;
+      const darkBlue = blue < 150 && blue > red + 12 && blue > green + 10 && green >= red + 2;
+      assert.ok(!greenTint && !darkBlue, `${coverStyle}: unexpected color ${red},${green},${blue}`);
+    }
+  }
+});
+
+test('cover styles place the same headline in different areas', async () => {
+  async function headlinePosition(coverStyle: 'brand' | 'dark' | 'paper') {
+    const input = { coverSubtitle: '', category: 'science' as const, coverStyle };
+    const [first, second] = await Promise.all(['Графы', 'Алгоритмы'].map(async coverTitle =>
+      sharp(await renderCover({ ...input, coverTitle })).removeAlpha().raw().toBuffer()));
+    let left = 1600;
+    let top = 1000;
+    for (let y = 0; y < 1000; y++) {
+      for (let x = 0; x < 1600; x++) {
+        const offset = (y * 1600 + x) * 3;
+        if (first[offset] === second[offset] && first[offset + 1] === second[offset + 1] && first[offset + 2] === second[offset + 2]) continue;
+        left = Math.min(left, x);
+        top = Math.min(top, y);
+      }
+    }
+    return { left, top };
+  }
+
+  const [brand, dark, paper] = await Promise.all([headlinePosition('brand'), headlinePosition('dark'), headlinePosition('paper')]);
+  assert.ok(dark.left > brand.left + 250 && dark.top > brand.top + 120, JSON.stringify({ brand, dark }));
+  assert.ok(paper.left < 150 && paper.top > brand.top + 35, JSON.stringify({ brand, paper }));
+});
+
 test('an optional empty cover subtitle still produces a valid PNG', async () => {
   const image = await renderCover({ coverTitle: 'Новости факультета', coverSubtitle: '', category: 'news', coverStyle: 'brand' });
   assert.equal((await sharp(image).metadata()).format, 'png');
+});
+
+test('older drafts keep their original composition until their cover is saved again', async () => {
+  const store = new DraftStore(':memory:');
+  try {
+    const brief = { topic: 'Графы', facts: '', category: 'science', tone: 'friendly', length: 'short', coverStyle: 'dark' } as const;
+    const draft = store.create(brief, await createGenerator({ mode: 'demo' }).generate(brief));
+    const original = { ...draft, coverLayoutVersion: undefined };
+    store.save(original);
+    const legacyCover = await renderDraftCover(original);
+    assert.deepEqual(await renderDraftCover({ ...original, status: 'uncertain' }), legacyCover);
+    const textEdit = store.update(draft.id, { body: 'Обновлённый текст.' });
+    assert.deepEqual(await renderDraftCover(textEdit), legacyCover);
+    const coverEdit = store.update(draft.id, { coverStyle: 'dark' });
+    assert.equal(coverEdit.revision, textEdit.revision + 1);
+    const modernCover = await renderDraftCover(draft);
+    assert.notDeepEqual(modernCover, legacyCover);
+    assert.deepEqual(await renderDraftCover(coverEdit), modernCover);
+  } finally {
+    store.close();
+  }
 });
 
 test('VK method sends form parameters and handles API errors safely', async () => {
@@ -80,8 +138,9 @@ test('pending new-post input does not turn a menu action into a generated post',
 
 test('VK publication uploads PNG with the user token, a negative owner ID and stable guid', async () => {
   const store = new DraftStore(':memory:');
+  const groupId = 243851241;
   const requests: { method: string; params: URLSearchParams }[] = [];
-  const vk = new VkClient({ groupToken: 'group-test-token', publishToken: 'user-test-token', groupId: 157438856, version: '5.199' }, async (url, init) => {
+  const vk = new VkClient({ groupToken: 'group-test-token', publishToken: 'user-test-token', groupId, version: '5.199' }, async (url, init) => {
     const method = String(url).split('/').pop()!;
     if (method === 'photo-upload') {
       assert.ok(init?.body instanceof FormData);
@@ -93,8 +152,9 @@ test('VK publication uploads PNG with the user token, a negative owner ID and st
     const params = new URLSearchParams(String(init?.body));
     requests.push({ method, params });
     assert.equal(params.get('access_token'), 'user-test-token');
+    if (method.startsWith('photos.')) assert.equal(params.get('group_id'), String(groupId));
     if (method === 'photos.getWallUploadServer') return new Response(JSON.stringify({ response: { upload_url: 'https://pu.vk.com/photo-upload' } }));
-    if (method === 'photos.saveWallPhoto') return new Response(JSON.stringify({ response: [{ id: 99, owner_id: -157438856 }] }));
+    if (method === 'photos.saveWallPhoto') return new Response(JSON.stringify({ response: [{ id: 99, owner_id: -groupId }] }));
     if (method === 'wall.post') return new Response(JSON.stringify({ response: { post_id: 42 } }));
     throw new Error('Unexpected VK method');
   });
@@ -102,12 +162,12 @@ test('VK publication uploads PNG with the user token, a negative owner ID and st
     const brief = { topic: 'Проверенная новость', facts: 'Встреча 28 ноября в аудитории 204.', category: 'event' as const, tone: 'friendly' as const, length: 'short' as const, coverStyle: 'brand' as const };
     const draft = store.create(brief, await createGenerator({ mode: 'demo' }).generate(brief));
     const result = await vk.publish(draft);
-    assert.equal(result.url, 'https://vk.ru/wall-157438856_42');
+    assert.equal(result.url, `https://vk.ru/wall-${groupId}_42`);
     const post = requests.find(request => request.method === 'wall.post')!.params;
-    assert.equal(post.get('owner_id'), '-157438856');
+    assert.equal(post.get('owner_id'), String(-groupId));
     assert.equal(post.get('from_group'), '1');
     assert.equal(post.get('guid'), draft.id);
-    assert.equal(post.get('attachments'), 'photo-157438856_99');
+    assert.equal(post.get('attachments'), `photo-${groupId}_99`);
     assert.ok(post.get('message')?.includes(brief.facts));
   } finally { store.close(); }
 });

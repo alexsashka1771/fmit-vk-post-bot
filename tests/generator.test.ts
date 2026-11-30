@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { briefSchema, composePost } from '../shared/contracts.ts';
+import { loadConfig } from '../server/config.ts';
 import { createGenerator, parseGeneratedPost, buildPrompt } from '../server/generator.ts';
 
 const brief = {
@@ -64,6 +65,17 @@ test('AI provider sends credentials only to the server endpoint', async () => {
 test('provider failure is reported without leaking its response or key', async () => {
   const generator = createGenerator({ mode: 'ai', apiKey: 'sensitive-test-key', baseUrl: 'https://provider.example/v1', model: 'test-model' }, async () => new Response('sensitive-test-key upstream details', { status: 401 }));
   await assert.rejects(generator.generate(brief), error => error instanceof Error && !error.message.includes('sensitive-test-key') && error.message.includes('ключ'));
+});
+
+test('provider requests use the configured timeout', async t => {
+  const config = loadConfig({ GENERATION_MODE: 'ai', OPENAI_API_KEY: 'ollama', OPENAI_TIMEOUT_MS: '180000' });
+  const timeout = t.mock.method(AbortSignal, 'timeout');
+  const generator = createGenerator({ mode: 'ai', apiKey: config.apiKey, timeoutMs: config.aiTimeoutMs }, async () => new Response('', { status: 401 }));
+
+  await assert.rejects(generator.generate(brief));
+  assert.deepEqual(timeout.mock.calls.map(call => call.arguments[0]), [180000]);
+  assert.equal(loadConfig({ GENERATION_MODE: 'demo' }).aiTimeoutMs, 60000);
+  assert.throws(() => loadConfig({ OPENAI_TIMEOUT_MS: '0' }));
 });
 
 export { brief };

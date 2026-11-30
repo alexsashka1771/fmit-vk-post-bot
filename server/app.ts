@@ -10,8 +10,9 @@ import { AppError } from './errors.ts';
 import { createGenerator } from './generator.ts';
 import type { Generator } from './generator.ts';
 import type { DraftStore } from './store.ts';
-import { renderCover } from './cover.ts';
+import { renderDraftCover } from './cover.ts';
 import { VkClient } from './vk.ts';
+import { browserPublishTransport } from './vk-browser.ts';
 import { Publisher } from './publisher.ts';
 import { BotEngine } from './bot.ts';
 import type { BotState } from './bot.ts';
@@ -20,8 +21,11 @@ type AppOptions = { config: Config; store: DraftStore; generator?: Generator; pu
 
 export function createApp(options: AppOptions) {
   const { config, store } = options;
-  const generator = options.generator ?? createGenerator({ mode: config.generationMode, apiKey: config.apiKey, baseUrl: config.baseUrl, model: config.model });
-  const publisher = options.publisher ?? (config.publishToken ? new Publisher(store, new VkClient({ groupToken: config.groupToken, publishToken: config.publishToken, groupId: config.groupId, version: config.vkVersion })) : undefined);
+  const generator = options.generator ?? createGenerator({ mode: config.generationMode, apiKey: config.apiKey, baseUrl: config.baseUrl, model: config.model, timeoutMs: config.aiTimeoutMs });
+  const transport = config.browserPublish ? browserPublishTransport(config.dataDir) : config.publishToken
+    ? new VkClient({ groupToken: config.groupToken, publishToken: config.publishToken, groupId: config.groupId, version: config.vkVersion })
+    : undefined;
+  const publisher = options.publisher ?? (transport ? new Publisher(store, transport) : undefined);
   const chatDemo = new BotEngine({ store, generator, adminIds: [-1], publicUrl: config.publicUrl });
   const app = express();
   app.disable('x-powered-by');
@@ -77,7 +81,7 @@ export function createApp(options: AppOptions) {
       generationMode: config.generationMode, model: config.model,
       aiConfigured: !!config.apiKey, botConfigured: !!config.groupToken && config.adminIds.length > 0,
       botEnabled: config.botEnabled, botState: options.botState?.state ?? 'disabled',
-      canPublish: !!publisher, groupId: config.groupId, communityUrl: `https://vk.ru/club${config.groupId}`,
+      canPublish: !!publisher, browserPublish: config.browserPublish, groupId: config.groupId, communityUrl: `https://vk.ru/club${config.groupId}`,
     };
     res.json(status);
   });
@@ -119,7 +123,7 @@ export function createApp(options: AppOptions) {
   app.get('/api/drafts/:id/cover.png', async (req, res) => {
     limit(req, 'cover', 90, 60000);
     const draft = store.require(req.params.id);
-    const buffer = await renderCover({ ...draft, category: draft.brief.category });
+    const buffer = await renderDraftCover(draft);
     if (req.query.download === '1') res.attachment(`fmit-${draft.id.slice(0, 8)}.png`);
     res.type('png').send(buffer);
   });

@@ -26,6 +26,31 @@ test('drafts persist with newest first and update revisions', async () => {
   } finally { store.close(); }
 });
 
+test('startup applies the new cover palette once to editable drafts', async () => {
+  const filename = join(mkdtempSync(join(tmpdir(), 'fmit-cover-palette-')), 'studio.sqlite');
+  const store = new DraftStore(filename);
+  const draft = await draftIn(store);
+  const locked = await draftIn(store);
+  store.save({ ...draft, coverLayoutVersion: 2 });
+  store.save({ ...locked, coverLayoutVersion: 2, status: 'uncertain' });
+  store.ticket(draft.id, 'preview', draft.revision, Date.now() + 10000);
+  store.close();
+
+  for (let launch = 0; launch < 2; launch++) {
+    const reopened = new DraftStore(filename);
+    try {
+      const upgraded = reopened.require(draft.id);
+      assert.equal(upgraded.coverLayoutVersion, 3);
+      assert.equal(upgraded.revision, draft.revision + 1);
+      assert.equal(upgraded.body, draft.body);
+      assert.equal(upgraded.coverStyle, draft.coverStyle);
+      assert.throws(() => reopened.verifyTicket(draft.id, 'preview', upgraded.revision, Date.now()), /изменился/);
+      assert.equal(reopened.require(locked.id).coverLayoutVersion, 2);
+      assert.equal(reopened.require(locked.id).revision, locked.revision);
+    } finally { reopened.close(); }
+  }
+});
+
 test('publication requires explicit confirmation for the draft revision', async () => {
   const store = new DraftStore(':memory:');
   let calls = 0;

@@ -9,7 +9,17 @@ export const categories = {
 
 export const tones = { friendly: 'Дружелюбный', formal: 'Официальный', energetic: 'Вдохновляющий' } as const;
 export const lengths = { short: 'Короткий', medium: 'Средний', long: 'Подробный' } as const;
-export const coverStyles = { brand: 'Фирменный', dark: 'Технологичный', paper: 'Минималистичный' } as const;
+export const coverStyles = {
+  brand: 'Фирменный',
+  dark: 'Технологичный',
+  paper: 'Минималистичный',
+  impact: 'Акцент',
+  poster: 'Афиша',
+  details: 'Инфолист',
+} as const;
+export const COVER_SUBTITLE_MAX_LENGTH = 360;
+export const COVER_LAYOUT_VERSION = 3;
+const coverStyleSchema = z.enum(Object.keys(coverStyles) as (keyof typeof coverStyles)[]);
 
 export const briefSchema = z.object({
   topic: z.string().trim().min(3, 'Опишите тему хотя бы тремя символами.').max(300),
@@ -17,7 +27,7 @@ export const briefSchema = z.object({
   category: z.enum(['event', 'news', 'science', 'students']).default('event'),
   tone: z.enum(['friendly', 'formal', 'energetic']).default('friendly'),
   length: z.enum(['short', 'medium', 'long']).default('medium'),
-  coverStyle: z.enum(['brand', 'dark', 'paper']).default('brand'),
+  coverStyle: coverStyleSchema.default('brand'),
 });
 
 export const postSchema = z.object({
@@ -25,11 +35,11 @@ export const postSchema = z.object({
   body: z.string().trim().min(1).max(12000),
   hashtags: z.array(z.string().max(80)).max(10),
   coverTitle: z.string().trim().min(1).max(110),
-  coverSubtitle: z.string().trim().max(140),
+  coverSubtitle: z.string().trim().max(COVER_SUBTITLE_MAX_LENGTH),
 });
 
 export const draftPatchSchema = postSchema.partial().extend({
-  coverStyle: z.enum(['brand', 'dark', 'paper']).optional(),
+  coverStyle: coverStyleSchema.optional(),
 }).refine(value => Object.keys(value).length > 0, 'Передайте поля для изменения.');
 
 export type Brief = z.infer<typeof briefSchema>;
@@ -40,6 +50,7 @@ export type Draft = GeneratedPost & {
   id: string;
   brief: Brief;
   coverStyle: Brief['coverStyle'];
+  coverLayoutVersion?: 2 | typeof COVER_LAYOUT_VERSION;
   status: 'draft' | 'publishing' | 'published' | 'uncertain';
   revision: number;
   createdAt: string;
@@ -60,6 +71,7 @@ export type AppStatus = {
   botEnabled: boolean;
   botState: 'disabled' | 'starting' | 'connected' | 'retrying';
   canPublish: boolean;
+  browserPublish: boolean;
   groupId: number;
   communityUrl: string;
 };

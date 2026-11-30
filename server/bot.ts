@@ -70,7 +70,7 @@ export class BotEngine {
       if (!this.options.publisher) return reply('Для публикации подключите пользовательский токен ВК в VK_PUBLISH_TOKEN. Пока можно сохранить текст и обложку.');
       const ticket = this.options.publisher.confirm(draft.id, draft.revision);
       this.options.store.setSession(userId, { draftId: draft.id, confirmation: ticket.token });
-      return { text: `Проверьте текст и обложку. Отправьте «подтвердить», чтобы опубликовать этот вариант на стене ФМиИТ.\n\n${composePost(draft)}`, draft, attachCover: true, keyboard: [['Подтвердить', 'Отмена']] };
+      return { text: `Проверьте текст и обложку. Отправьте «подтвердить», чтобы опубликовать этот вариант на стене подключённого сообщества.\n\n${composePost(draft)}`, draft, attachCover: true, keyboard: [['Подтвердить', 'Отмена']] };
     }
     if (command === 'подтвердить') {
       if (!this.options.publisher || !session.confirmation) return reply('Сначала нажмите «Публиковать» и проверьте предпросмотр.');

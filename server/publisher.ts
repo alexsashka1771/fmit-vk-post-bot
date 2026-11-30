@@ -3,7 +3,10 @@ import type { Draft } from '../shared/contracts.ts';
 import { AppError } from './errors.ts';
 import type { DraftStore } from './store.ts';
 
-export type PublishTransport = { publish(draft: Draft): Promise<{ postId: number; url: string }> };
+export type PublishTransport = {
+  canRetryUncertain?: boolean;
+  publish(draft: Draft): Promise<{ postId: number; url: string }>;
+};
 
 export class Publisher {
   constructor(private readonly store: DraftStore, private readonly transport: PublishTransport, private readonly now: () => number = Date.now) {
@@ -35,9 +38,12 @@ export class Publisher {
     } catch (error) {
       const rejected = error instanceof AppError && ['vk_api_error', 'vk_preparation_error', 'publishing_not_configured'].includes(error.code);
       const uncertain = !rejected || draft.status === 'uncertain';
-      this.store.save({ ...draft, status: uncertain ? 'uncertain' : 'draft', publicationError: uncertain ? 'ВК не подтвердил результат. Проверьте стену перед повтором; исходный текст и ID сохранены.' : undefined });
+      const reviewMessage = this.transport.canRetryUncertain === false
+        ? 'ВК не подтвердил результат. Проверьте запись на стене сообщества.'
+        : 'ВК не подтвердил результат. Проверьте стену перед повторной отправкой исходного варианта.';
+      this.store.save({ ...draft, status: uncertain ? 'uncertain' : 'draft', publicationError: uncertain ? reviewMessage : undefined });
       this.store.clearTicket(id);
-      if (uncertain) throw new AppError('Результат публикации не подтверждён. Проверьте стену перед повторной отправкой исходного варианта.', 502, 'publication_uncertain');
+      if (uncertain) throw new AppError(reviewMessage, 502, 'publication_uncertain');
       throw error;
     }
   }
@@ -45,5 +51,8 @@ export class Publisher {
   private ensureDraft(draft: Draft) {
     if (draft.status === 'published') throw new AppError('Пост уже опубликован.', 409, 'already_published');
     if (draft.status === 'publishing') throw new AppError('Пост уже публикуется. Дождитесь результата.', 409, 'publication_in_progress');
+    if (draft.status === 'uncertain' && this.transport.canRetryUncertain === false) {
+      throw new AppError('Проверьте, появилась ли запись на стене сообщества.', 409, 'publication_review_required');
+    }
   }
 }
